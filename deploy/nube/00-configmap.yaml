@@ -1,0 +1,19 @@
+# Lo que cambia entre corridas sin reconstruir imágenes: los hilos de cada
+# réplica, la cadena de filtros y cuántas peticiones mantiene en vuelo el
+# despachador.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: filtros
+  labels:
+    app.kubernetes.io/part-of: filtros
+data:
+  OMP_NUM_THREADS: "2"
+  MOTORES_SIMULTANEOS: "1"
+  FILTROS_DEFECTO: "gris,gaussiano,sobel,otsu"
+  FILTROS: "gris,gaussiano,sobel,otsu"
+  CONCURRENCIA: "8"
+  URL_TRABAJADOR: "http://trabajador:8000"
+  ENTORNO: "nube"
+  IMAGENES: "64"
+  TAMANO: "1024"

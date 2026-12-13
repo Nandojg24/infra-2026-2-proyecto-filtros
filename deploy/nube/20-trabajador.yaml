@@ -1,0 +1,90 @@
+# El trabajador: tres réplicas idénticas sin estado detrás de un Service.
+# IMAGEN_TRABAJADOR la reemplaza renderizar.sh por la imagen publicada con
+# la etiqueta del commit; ningún manifiesto usa latest.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: trabajador
+  labels:
+    app.kubernetes.io/name: trabajador
+    app.kubernetes.io/part-of: filtros
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: trabajador
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: trabajador
+        app.kubernetes.io/part-of: filtros
+    spec:
+      # Preferir una réplica por nodo: si dos caen en el mismo, compiten por
+      # el ancho de banda de memoria y la medición con tres réplicas mide
+      # menos máquina de la que parece.
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/name: trabajador
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+      containers:
+        - name: trabajador
+          image: IMAGEN_TRABAJADOR
+          ports:
+            - name: http
+              containerPort: 8000
+          envFrom:
+            - configMapRef:
+                name: filtros
+          # requests = limits: QoS Guaranteed. Cada réplica tiene exactamente
+          # los 2 núcleos de sus OMP_NUM_THREADS=2, ni más ni menos, y la
+          # medición se puede leer sabiendo cuánta máquina tenía.
+          resources:
+            requests:
+              cpu: "2"
+              memory: 512Mi
+            limits:
+              cpu: "2"
+              memory: 512Mi
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 2
+---
+# ClusterIP: el trabajador solo se alcanza desde dentro del clúster. El
+# despachador pide a http://trabajador:8000 y kube-proxy escoge la réplica
+# en cada conexión nueva, solo entre las que pasan la readiness.
+apiVersion: v1
+kind: Service
+metadata:
+  name: trabajador
+  labels:
+    app.kubernetes.io/name: trabajador
+    app.kubernetes.io/part-of: filtros
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: trabajador
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http
