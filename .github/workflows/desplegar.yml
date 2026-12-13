@@ -1,0 +1,118 @@
+# Compila y prueba el motor, publica las imágenes con la etiqueta del commit
+# y las despliega en GKE. Corre en cada push a main y también a mano
+# (workflow_dispatch), para medir con otro número de réplicas.
+#
+# Lo que identifica al proyecto de Google Cloud no está aquí: llega de los
+# secretos WIF_PROVIDER y GCP_SA y de la variable GCP_PROYECTO del
+# repositorio, que imprime deploy/nube/infra.sh. Sin la variable, el flujo
+# solo compila y prueba.
+name: desplegar
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      replicas:
+        description: "Réplicas del trabajador para esta corrida"
+        default: "3"
+        required: true
+
+env:
+  REGION: us-central1
+  ZONA: us-central1-a
+  CLUSTER: filtros
+  REGISTRO: filtros
+
+jobs:
+  probar:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      # -Wall -Wextra vienen en el Makefile; -Werror convierte cualquier
+      # aviso en un fallo del flujo.
+      - name: Compilar el motor sin avisos
+        run: make -C motor all CXXFLAGS="-std=c++17 -O2 -Wall -Wextra -Werror -fopenmp"
+
+      - name: Pruebas de corrección (referencia y paralelo contra secuencial)
+        run: make -C motor test
+
+      - name: Revisar la sintaxis de los componentes en Python
+        run: python3 -m py_compile trabajador/app.py despachador/despachador.py motor/tests/referencia.py
+
+  desplegar:
+    needs: probar
+    if: vars.GCP_PROYECTO != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write   # el token OIDC que la federación cambia por credenciales
+    env:
+      PROYECTO: ${{ vars.GCP_PROYECTO }}
+      REPLICAS: ${{ github.event.inputs.replicas || '3' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Autenticarse en Google Cloud (federación de identidades, sin llaves)
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.WIF_PROVIDER }}
+          service_account: ${{ secrets.GCP_SA }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - name: Construir y publicar las imágenes con la etiqueta del commit
+        run: |
+          base="${REGION}-docker.pkg.dev/${PROYECTO}/${REGISTRO}"
+          echo "IMAGEN_TRABAJADOR=${base}/trabajador:${GITHUB_SHA}" >> "$GITHUB_ENV"
+          echo "IMAGEN_DESPACHADOR=${base}/despachador:${GITHUB_SHA}" >> "$GITHUB_ENV"
+          gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
+          for componente in trabajador despachador; do
+            docker build -f "${componente}/Dockerfile" -t "${base}/${componente}:${GITHUB_SHA}" .
+            docker push "${base}/${componente}:${GITHUB_SHA}"
+          done
+
+      - name: Credenciales del clúster
+        uses: google-github-actions/get-gke-credentials@v2
+        with:
+          cluster_name: ${{ env.CLUSTER }}
+          location: ${{ env.ZONA }}
+
+      - name: Aplicar los manifiestos y esperar el rollout
+        run: |
+          bash deploy/nube/renderizar.sh "$IMAGEN_TRABAJADOR" "$IMAGEN_DESPACHADOR" render
+          kubectl apply -f render/00-configmap.yaml -f render/10-almacenamiento.yaml -f render/20-trabajador.yaml
+          kubectl scale deployment/trabajador --replicas="$REPLICAS"
+          kubectl rollout status deployment/trabajador --timeout=300s
+          # El rollout termina cuando las réplicas nuevas están listas, pero
+          # las viejas pueden seguir atendiendo mientras terminan. Para que el
+          # lote mida exactamente REPLICAS réplicas, se espera a que se vayan.
+          for _ in $(seq 60); do
+            pods=$(kubectl get pods -l app.kubernetes.io/name=trabajador --no-headers | wc -l)
+            [ "$pods" -eq "$REPLICAS" ] && break
+            sleep 2
+          done
+          kubectl get deployment/trabajador -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}'
+          kubectl get pods -l app.kubernetes.io/name=trabajador -o wide
+
+      - name: Correr el lote con el Job del despachador
+        run: |
+          kubectl delete job/despachador --ignore-not-found --wait=true
+          kubectl apply -f render/30-despachador-job.yaml
+          if ! kubectl wait --for=condition=complete job/despachador --timeout=600s; then
+            kubectl logs job/despachador || true
+            exit 1
+          fi
+          kubectl logs job/despachador | tee despachador.log
+          grep '^CSV ' despachador.log | sed 's/^CSV //' > fila-servicio.csv
+
+      - name: Guardar la evidencia de la corrida
+        uses: actions/upload-artifact@v4
+        with:
+          name: evidencia-${{ github.sha }}-replicas-${{ env.REPLICAS }}
+          path: |
+            despachador.log
+            fila-servicio.csv
