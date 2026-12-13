@@ -14,3 +14,6 @@ motor/arnes
 # Python
 __pycache__/
 *.pyc
+
+# generados por el análisis estático
+.scannerwork/

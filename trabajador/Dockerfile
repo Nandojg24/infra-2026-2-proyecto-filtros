@@ -27,7 +27,8 @@ RUN useradd --uid 10001 --no-create-home trabajador
 USER 10001
 
 ENV PYTHONUNBUFFERED=1 \
-    OMP_NUM_THREADS=2
+    OMP_NUM_THREADS=2 \
+    ESCUCHAR=0.0.0.0
 EXPOSE 8000
 HEALTHCHECK --interval=5s --timeout=3s --retries=5 \
   CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=2).status == 200 else 1)"

@@ -10,8 +10,24 @@ despachador que reparte el lote entre varios trabajadores.
 |  |  |  |
 |  |  |  |
 |  |  |  |
+|  |  |  |
 
-El informe está en [`docs/`](docs/).
+El informe está en [`docs/`](docs/README.md).
+
+## Correr el servicio en local
+
+Requiere Docker con Compose. Desde la raíz del repositorio, una sola orden
+construye las imágenes, levanta los trabajadores, genera el lote de 64
+imágenes de 1024x1024 si no existe, lo procesa y agrega una fila a
+`mediciones/servicio.csv`:
+
+```console
+$ docker compose -f deploy/local/docker-compose.yml up --build --scale trabajador=1 --exit-code-from despachador
+$ docker compose -f deploy/local/docker-compose.yml up --build --scale trabajador=4 --exit-code-from despachador
+```
+
+Las salidas quedan en el volumen `filtros_lote` (`salida/`). Para empezar de
+cero: `docker compose -f deploy/local/docker-compose.yml down -v`.
 
 ## Qué trae el repositorio
 
@@ -28,10 +44,10 @@ deploy/nube/      los manifiestos del clúster
 docs/             el informe, en cuatro archivos más el índice
 ```
 
-De los filtros vienen resueltos la escala de grises y el desenfoque de caja de
-3x3, cada uno en su versión secuencial y en su versión paralela. El desenfoque
-gaussiano separable, Sobel y el histograma con Otsu están declarados en
-`motor/src/filtros.hpp` y sin implementar.
+Los filtros del motor son `gris`, `caja`, `gaussiano` (separable), `sobel`,
+`ecualizar` y `otsu`, cada uno en versión secuencial y paralela. Para las
+mediciones están además `gaussiano5x5` (la forma directa) y `gaussiano_base`
+(la separable antes de la optimización de localidad).
 
 ## Construir y correr el motor
 
@@ -57,34 +73,29 @@ sale un PGM binario. Cada filtro necesita cierto número de canales y entrega
 otro, así que el motor recorre la cadena llevando la cuenta y la rechaza antes
 de aplicar nada cuando un filtro no va a recibir lo que necesita. `gris` pide
 tres canales y devuelve uno; `sobel` y `otsu` piden uno; `caja` y `gaussiano`
-trabajan con cualquiera de los dos.
+trabajan con cualquiera de los dos; `ecualizar` pide uno.
 
 ## Las pruebas
 
 ```console
-$ make pruebas
+$ make test
 Salida esperada, calculada aparte:
   ok    gris sobre la imagen de prueba
   ok    caja sobre la imagen de prueba
-Lectura y escritura:
-  ok    gris rechaza una imagen de un canal
-  ok    caja sobre un canal escribe P5
-Paralelo contra secuencial, imagen de 512x512:
-  ok    gris idéntico con uno y con varios hilos
-  ok    caja idéntico con uno y con varios hilos
-Filtro desconocido:
-  ok    la cadena con un filtro inexistente se rechaza
-Cadenas que no se pueden aplicar:
-  ok    sobel se rechaza antes de aplicar nada
-  ok    gris,gris se rechaza antes de aplicar nada
-  ok    otsu se rechaza antes de aplicar nada
-
+Filtros nuevos contra la referencia:
+  ok    gaussiano paralelo sobre entrada
+  ...
+Paralelo contra secuencial, imagen de 512x509, con 1 y con 8 hilos:
+  ok    gris idéntico al secuencial con 1 hilo(s)
+  ...
+  ok    cadena idéntico al secuencial con 8 hilo(s)
+...
 todas las pruebas pasaron
 ```
 
 Las salidas esperadas de `tests/datos/` se calcularon con una implementación
-aparte de las mismas definiciones, así que una prueba que pasa dice que las
-dos coinciden. Un filtro nuevo se prueba igual: su salida paralela tiene que
+aparte de las mismas definiciones (`tests/referencia.py` para los filtros
+nuevos), así que una prueba que pasa dice que las dos coinciden. Un filtro nuevo se prueba igual: su salida paralela tiene que
 ser idéntica byte a byte a la secuencial, y `comparar` es quien lo dice.
 
 ## Medir
@@ -114,8 +125,23 @@ gris con 1 hilo: mediana 2.28067 ms sobre 2 corridas
 deja la tabla completa en `mediciones/motor.csv`:
 
 ```console
-$ bash bench/medir.sh /tmp/medicion.ppm gris caja
-escrito ../mediciones/motor.csv con 40 filas
+$ bash bench/medir.sh /tmp/medicion.ppm gris caja gaussiano sobel otsu cadena
+escrito ../mediciones/motor.csv con 120 filas
+$ python3 bench/resumen.py ../mediciones/motor.csv     # tablas T, S, E y gráfica
+```
+
+## Desplegar en GKE
+
+La infraestructura se crea con `deploy/nube/infra.sh` y el despliegue lo hace
+el flujo `.github/workflows/desplegar.yml` en cada push a `main`. Los pasos y
+los secretos que necesita están en
+[`docs/03-despliegue.md`](docs/03-despliegue.md).
+
+## Análisis estático
+
+```console
+$ docker compose -f deploy/local/sonarqube.yml up -d servidor
+$ SONAR_TOKEN=<token> docker compose -f deploy/local/sonarqube.yml run --rm escaner
 ```
 
 ## Convenciones que no cambian

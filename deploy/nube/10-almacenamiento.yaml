@@ -1,0 +1,14 @@
+# El almacenamiento del lote: entrada/ y salida/. Solo lo monta el Job del
+# despachador, así que basta ReadWriteOnce. Sin storageClassName se usa la
+# clase por defecto del clúster (standard-rwo en GKE).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: lote
+  labels:
+    app.kubernetes.io/part-of: filtros
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 2Gi
