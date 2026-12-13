@@ -10,3 +10,7 @@ motor/arnes
 *.pgm
 !motor/tests/datos/*.ppm
 !motor/tests/datos/*.pgm
+
+# Python
+__pycache__/
+*.pyc

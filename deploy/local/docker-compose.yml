@@ -1,0 +1,53 @@
+# El servicio completo en local. Desde la raíz del repositorio:
+#
+#   docker compose -f deploy/local/docker-compose.yml up --build \
+#       --scale trabajador=4 --exit-code-from despachador
+#
+# El despachador corre el lote, agrega su fila a mediciones/servicio.csv y
+# termina; --exit-code-from apaga entonces a los trabajadores.
+name: filtros
+
+services:
+  # El componente que se replica. Sin puertos publicados ni nombre fijo de
+  # contenedor: así --scale puede levantar varios, y el despachador los
+  # alcanza a todos por el nombre del servicio.
+  trabajador:
+    build:
+      context: ../..
+      dockerfile: trabajador/Dockerfile
+    image: filtros-trabajador:local
+    environment:
+      OMP_NUM_THREADS: "2"
+      MOTORES_SIMULTANEOS: "1"
+    # Lo mismo que el healthcheck del Dockerfile: listo cuando /readyz da 200.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=2)"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+  despachador:
+    build:
+      context: ../..
+      dockerfile: despachador/Dockerfile
+    image: filtros-despachador:local
+    environment:
+      URL_TRABAJADOR: "http://trabajador:8000"
+      CONCURRENCIA: "8"
+      FILTROS: "gris,gaussiano,sobel,otsu"
+      ENTORNO: "local"
+      IMAGENES: "64"
+      TAMANO: "1024"
+      DATOS: "/datos"
+      REPORTE: "/mediciones/servicio.csv"
+    volumes:
+      # El almacenamiento: entrada/ y salida/. Solo lo monta el despachador.
+      - lote:/datos
+      # La tabla versionada del repositorio, para que la fila quede en él.
+      - ../../mediciones:/mediciones
+    depends_on:
+      trabajador:
+        condition: service_healthy
+
+volumes:
+  lote:

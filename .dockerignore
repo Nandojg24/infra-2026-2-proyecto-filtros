@@ -1,0 +1,9 @@
+# solo lo que el Dockerfile copia
+*
+!motor/src/
+!motor/bench/
+!motor/tests/
+!motor/Makefile
+!trabajador/app.py
+!trabajador/requirements.txt
+!despachador/despachador.py
