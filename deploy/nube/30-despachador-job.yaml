@@ -18,6 +18,8 @@ spec:
         app.kubernetes.io/part-of: filtros
     spec:
       restartPolicy: Never
+      # El despachador tampoco usa la API de Kubernetes.
+      automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
@@ -39,9 +41,11 @@ spec:
             requests:
               cpu: 500m
               memory: 256Mi
+              ephemeral-storage: 64Mi
             limits:
               cpu: "1"
               memory: 512Mi
+              ephemeral-storage: 256Mi
           volumeMounts:
             - name: lote
               mountPath: /datos

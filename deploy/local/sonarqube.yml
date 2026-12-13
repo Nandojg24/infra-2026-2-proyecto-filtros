@@ -1,0 +1,37 @@
+# SonarQube como contenedor, para el análisis estático. Desde la raíz:
+#
+#   docker compose -f deploy/local/sonarqube.yml up -d servidor
+#   (crear un token en http://localhost:9000 > My Account > Security)
+#   SONAR_TOKEN=<token> docker compose -f deploy/local/sonarqube.yml run --rm escaner
+#
+# El token se pasa por el ambiente y no se escribe en ningún archivo. La
+# configuración del análisis está en sonar-project.properties.
+name: filtros-sonar
+
+services:
+  servidor:
+    image: sonarqube:community
+    ports:
+      - "9000:9000"
+    environment:
+      # Sin Elasticsearch de producción: basta para un análisis local.
+      SONAR_ES_BOOTSTRAP_CHECKS_DISABLE: "true"
+    volumes:
+      - sonar-datos:/opt/sonarqube/data
+      - sonar-extensiones:/opt/sonarqube/extensions
+
+  escaner:
+    image: sonarsource/sonar-scanner-cli:11
+    profiles: ["analisis"]
+    depends_on:
+      - servidor
+    environment:
+      SONAR_HOST_URL: "http://servidor:9000"
+      SONAR_TOKEN: "${SONAR_TOKEN:-}"
+    volumes:
+      - ../..:/usr/src
+    working_dir: /usr/src
+
+volumes:
+  sonar-datos:
+  sonar-extensiones:

@@ -112,4 +112,8 @@ def readyz():
 if __name__ == "__main__":
     # El servidor de Flask con un hilo por petición: las sondas responden
     # aunque haya un motor corriendo, y el semáforo ordena los motores.
-    app.run(host="0.0.0.0", port=int(os.environ.get("PUERTO", "8000")), threaded=True)
+    # Por defecto escucha solo en la interfaz local; el Dockerfile abre
+    # todas con ESCUCHAR=0.0.0.0, porque dentro del contenedor esa es la
+    # única forma de que el Service o la red de Compose lo alcancen.
+    app.run(host=os.environ.get("ESCUCHAR", "127.0.0.1"),
+            port=int(os.environ.get("PUERTO", "8000")), threaded=True)

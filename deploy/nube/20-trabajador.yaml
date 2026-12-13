@@ -31,6 +31,9 @@ spec:
                 labelSelector:
                   matchLabels:
                     app.kubernetes.io/name: trabajador
+      # El trabajador no habla con la API de Kubernetes: sin el token de la
+      # cuenta de servicio montado, un contenedor comprometido no lo tiene.
+      automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
@@ -46,13 +49,17 @@ spec:
           # requests = limits: QoS Guaranteed. Cada réplica tiene exactamente
           # los 2 núcleos de sus OMP_NUM_THREADS=2, ni más ni menos, y la
           # medición se puede leer sabiendo cuánta máquina tenía.
+          # El disco efímero es /tmp, donde viven la entrada y la salida de
+          # cada petición mientras corre el motor: unos pocos MB por imagen.
           resources:
             requests:
               cpu: "2"
               memory: 512Mi
+              ephemeral-storage: 256Mi
             limits:
               cpu: "2"
               memory: 512Mi
+              ephemeral-storage: 1Gi
           livenessProbe:
             httpGet:
               path: /healthz
