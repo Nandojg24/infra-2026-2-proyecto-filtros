@@ -48,8 +48,13 @@ núcleos físicos libres en su nodo. Conviene poner más réplicas cuando el lot
 tiene muchas imágenes independientes y cada réplica puede tener su propia
 máquina (su caché y su ancho de banda), como en GKE con una réplica por nodo.
 
-> **Pendiente:** cerrar este párrafo con las cifras de GKE con 1 y 3 réplicas,
-> que tienen cada una su nodo y 2 CPU garantizadas, al lado de las locales.
+En GKE, una réplica obtuvo 23,81 imágenes/s y tres réplicas 23,31 imágenes/s,
+frente a 60,33 y 117,74 imágenes/s en local con una y cuatro respectivamente.
+El cambio en GKE fue de −2,1 %, a pesar de que la mediana del motor bajó de
+38 a 32 ms; las tres réplicas procesaron 18, 18 y 28 imágenes. Al disponer de
+una sola corrida por configuración y de entornos diferentes, no se puede
+atribuir el resultado a una causa específica: haría falta repetir las
+mediciones y separar los tiempos de red, cómputo y E/S.
 
 ## Qué se intentó y no funcionó
 
@@ -67,6 +72,12 @@ máquina (su caché y su ancho de banda), como en GKE con una réplica por nodo.
   apenas terminó `rollout status` vio 4 réplicas en vez de 3: la réplica vieja
   seguía atendiendo mientras terminaba. El flujo ahora espera a que solo
   queden las réplicas pedidas.
+
+- **Desplegar en GKE con la configuración inicial.** La política institucional
+  prohibía IP públicas en los nodos; se usaron nodos privados, IP alias y
+  acceso DNS. El rollout inicialmente falló con `ImagePullBackOff` y un 403
+  de Artifact Registry; el permiso de lectura de la cuenta de los nodos
+  permitió recuperar las tres réplicas y completar las corridas en Actions.
 
 ## Límites encontrados
 

@@ -33,7 +33,7 @@ gcloud config set project "$proyecto" >/dev/null
 
 crear() {
     local repositorio="$1"
-    local numero sa
+    local numero sa node_sa
     numero=$(gcloud projects describe "$proyecto" --format='value(projectNumber)')
     sa="$CUENTA@$proyecto.iam.gserviceaccount.com"
 
@@ -55,6 +55,15 @@ crear() {
         gcloud container clusters create "$CLUSTER" --zone "$ZONA" \
             --num-nodes 3 --machine-type e2-standard-4 --disk-size 30 \
             --enable-private-nodes --enable-ip-alias --enable-dns-access --release-channel regular --workload-pool "$proyecto.svc.id.goog"
+
+    echo "== Permiso de lectura del registro para los nodos"
+    node_sa=$(gcloud container node-pools describe default-pool --cluster "$CLUSTER" \
+        --zone "$ZONA" --format='value(config.serviceAccount)')
+    if [ "$node_sa" = default ] || [ -z "$node_sa" ]; then
+        node_sa="$numero-compute@developer.gserviceaccount.com"
+    fi
+    gcloud artifacts repositories add-iam-policy-binding "$REGISTRO" --location "$REGION" \
+        --member "serviceAccount:$node_sa" --role roles/artifactregistry.reader >/dev/null
 
     echo "== Cuenta de servicio del despliegue"
     gcloud iam service-accounts describe "$sa" >/dev/null 2>&1 ||

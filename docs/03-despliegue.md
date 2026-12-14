@@ -1,8 +1,5 @@
 # Despliegue
 
-> Los bloques marcados **Pendiente** se llenan con la evidencia de la corrida
-> en GKE: capturas, cifras de la nube, gasto y apagado.
-
 ## Contenedores
 
 Los dos Dockerfile se construyen **desde la raíz del repositorio**
@@ -126,7 +123,11 @@ flujo. Crea lo siguiente:
   (4 vCPU y 16 GB cada uno). Es zonal porque la tarifa de gestión del primer
   clúster zonal la cubre el nivel gratuito, y el gasto queda en los nodos.
   Son tres nodos para que cada réplica del trabajador tenga su nodo.
-- **Un repositorio Docker en Artifact Registry** (`us-central1`).
+- **Un repositorio Docker en Artifact Registry** (`us-central1`). La cuenta de
+  servicio de los nodos requiere `roles/artifactregistry.reader` sobre este
+  repositorio, mientras que la cuenta de GitHub publica las imágenes.
+- **Nodos privados**, IP alias y endpoint DNS de GKE, para respetar la política
+  institucional que impide asignar IP externas a las máquinas virtuales.
 - **La cuenta de servicio `despliegue-github`**, con solo
   `artifactregistry.writer` sobre ese repositorio y `container.developer` en
   el proyecto.
@@ -134,6 +135,30 @@ flujo. Crea lo siguiente:
   `token.actions.githubusercontent.com`, con la condición
   `assertion.repository == '<dueño/repositorio>'`: solo los tokens del fork
   sirven.
+
+### Adaptaciones al entorno institucional
+
+Durante la creación de la infraestructura se encontraron cuatro obstáculos:
+
+1. El proyecto no tenía la red VPC `default`. Se creó una red de modo automático
+   con `gcloud compute networks create default --subnet-mode=auto` (en el
+   proyecto seleccionado). Si ya existe, no es necesario repetirlo.
+2. La política `constraints/compute.vmExternalIpAccess` rechazó las IP públicas
+   de los nodos. Se eliminó el clúster fallido y se ajustó la creación con
+   `--enable-private-nodes --enable-ip-alias`.
+3. El acceso por IP al plano de control expiraba. Se habilitó el endpoint DNS
+   (`--enable-dns-access`) y se configuró `use_dns_based_endpoint: true` en
+   GitHub Actions. El PR #5 incorporó estos cambios.
+4. La primera ejecución de despliegue creó los objetos, pero el rollout expiró
+   con 0 de 3 réplicas listas. Los eventos mostraron `ImagePullBackOff` y
+   `403 Forbidden` al solicitar el token de Artifact Registry. Se concedió
+   `roles/artifactregistry.reader` a la cuenta de servicio de los nodos sobre
+   el registro `filtros` y se recrearon los pods. Las tres réplicas descargaron
+   la imagen y quedaron `Running` y `Ready`.
+
+El script incluye la asignación del permiso de lectura para reproducir la
+corrección. La asignación se comprobó manualmente en el clúster real; no se
+volvió a aprovisionar infraestructura para validar la automatización final.
 
 ### Manifiestos: `deploy/nube/`
 
@@ -203,7 +228,7 @@ la terminal.
 | **Job `desplegar`** (necesita `probar`) | |
 | Autenticarse | `google-github-actions/auth@v2` con Workload Identity Federation |
 | Publicar imágenes | `docker build` de las dos imágenes y `docker push` a Artifact Registry con la etiqueta `${{ github.sha }}` |
-| Credenciales del clúster | `google-github-actions/get-gke-credentials@v2` |
+| Credenciales del clúster | `google-github-actions/get-gke-credentials@v2`, con `use_dns_based_endpoint: true` |
 | Aplicar | `renderizar.sh` con las imágenes del commit, `kubectl apply` del ConfigMap, el PVC, el Deployment y el Service, `kubectl scale` a `replicas`, `kubectl rollout status --timeout=300s`, y la espera a que salgan las réplicas viejas |
 | Correr el lote | Borra el Job anterior (un Job no se puede modificar), aplica el nuevo, espera `condition=complete` y guarda el registro del despachador y su fila CSV como artefacto de la corrida |
 
@@ -233,10 +258,23 @@ Ninguna credencial está en el repositorio. El proyecto llega como variable
 
 ### Evidencia del rollout
 
-> **Pendiente:** captura de la corrida de Actions que aplicó los manifiestos,
-> con el registro de `kubectl rollout status`, la imagen desplegada
-> (`…/trabajador:<sha>`) y `kubectl get pods -o wide` con las tres réplicas en
-> nodos distintos.
+La [corrida por push a main](https://github.com/Nandojg24/infra-2026-2-proyecto-filtros/actions/runs/49187042627)
+(commit `87140625db87fe09d324c3ca956baadce71817b2`) terminó correctamente en el
+segundo intento, después de corregir el permiso de lectura. El job `desplegar`
+tardó 1 min 19 s. El rollout mostró las tres réplicas listas en nodos distintos;
+el Job del despachador procesó las 64 imágenes, repartidas 18, 18 y 28.
+
+![Pasos del flujo completados](img/actions-pasos.png)
+
+![Rollout y tres réplicas listas](img/actions-rollout.png)
+
+![Lote y fila CSV de tres réplicas](img/actions-lote.png)
+
+![Comprobación de los trabajadores mediante kubectl](img/gke-trabajadores-ready.png)
+
+La [corrida manual con una réplica](https://github.com/Nandojg24/infra-2026-2-proyecto-filtros/actions/runs/49189535872)
+también finalizó correctamente. Ambas corridas generaron los artefactos
+`fila-servicio.csv` y `despachador.log`.
 
 ## Calidad de código con SonarQube
 
@@ -262,12 +300,12 @@ El primer análisis encontró **7 hallazgos**:
 | Severidad | Regla | Dónde | Hallazgo |
 |---|---|---|---|
 | Blocker | `python:S8392` | `trabajador/app.py` | La aplicación escucha en todas las interfaces |
-| Critical | `python:S4502` | `trabajador/app.py` | Protección CSRF deshabilitada |
-| Major | `kubernetes:S6865` | `20-trabajador.yaml` | Token de la cuenta de servicio montado sin RBAC |
-| Major | `kubernetes:S6865` | `30-despachador-job.yaml` | Ídem |
-| Major | `kubernetes:S6897` | `20-trabajador.yaml` | Sin request de almacenamiento efímero |
-| Major | `kubernetes:S6897` | `30-despachador-job.yaml` | Ídem |
-| Major | `kubernetes:S6870` | `30-despachador-job.yaml` | Sin límite de almacenamiento efímero |
+| High | `python:S4502` | `trabajador/app.py` | Protección CSRF deshabilitada |
+| Medium | `kubernetes:S6865` | `20-trabajador.yaml` | Token de la cuenta de servicio montado sin RBAC |
+| Medium | `kubernetes:S6865` | `30-despachador-job.yaml` | Ídem |
+| Medium | `kubernetes:S6897` | `20-trabajador.yaml` | Sin request de almacenamiento efímero |
+| Medium | `kubernetes:S6897` | `30-despachador-job.yaml` | Ídem |
+| Medium | `kubernetes:S6870` | `30-despachador-job.yaml` | Sin límite de almacenamiento efímero |
 
 Después de las correcciones, el segundo análisis quedó con **0 hallazgos
 abiertos** y el quality gate en **OK**.
@@ -366,9 +404,27 @@ despachador, desde dentro de la red de Compose o del clúster (Service
 reutilizar, así que el hallazgo se marcó en SonarQube como falso positivo con
 esa justificación.
 
-> **Pendiente:** captura del tablero de SonarQube con el proyecto
-> `infra-filtros` (quality gate OK, 0 hallazgos abiertos) y de la lista de
-> hallazgos cerrados.
+El análisis inicial del commit `0f7d936` mostró 7 hallazgos (1 Blocker, 1 High,
+5 Medium) y un esfuerzo de remediación estimado de 2 h 25 min. Tras analizar
+`main` con las correcciones se observaron 6 hallazgos en estado Fixed y uno
+clasificado como False positive (CSRF). El tablero final muestra Quality Gate
+Passed, 0 hallazgos abiertos, 451 líneas de código, 0,0 % de duplicación y
+0,0 % de cobertura reportada. Esto último no equivale a cobertura completa
+ni a ausencia de pruebas: las pruebas del motor se ejecutaron en CI.
+
+En Windows/Git Bash, el escáner necesitó un directorio temporal escribible
+(`--tmpfs /tmp/.scannerwork:rw,mode=1777`) para resolver un error de permisos.
+El token se pasó por variable de entorno, sin versionarlo.
+
+![Análisis inicial: siete hallazgos](img/sonar-antes.png)
+
+![Segundo análisis antes de revisar CSRF](img/sonar-despues-sin-revision.png)
+
+![Quality Gate Passed y cero hallazgos abiertos](img/sonar-despues.png)
+
+![Seis hallazgos corregidos](img/sonar-cerrados.png)
+
+![CSRF clasificado como falso positivo](img/sonar-falso-positivo.png)
 
 ## Throughput del servicio
 
@@ -380,8 +436,8 @@ Lote de 64 imágenes de 1024x1024 con la cadena `gris,gaussiano,sobel,otsu`,
 |---|---:|---:|---:|---:|---:|
 | Local (Compose) | 1 | 2 | 2 | 1.061 | 60.33 |
 | Local (Compose) | 4 | 2 | 8 | 0.544 | 117.74 |
-| GKE | 1 | 2 | 2 | **Pendiente** | **Pendiente** |
-| GKE | 3 | 2 | 6 | **Pendiente** | **Pendiente** |
+| GKE | 1 | 2 | 2 | 2.688 | 23.81 |
+| GKE | 3 | 2 | 6 | 2.745 | 23.31 |
 
 `servicio.csv` tiene, además de las columnas que pide el enunciado
 (`entorno, trabajadores, concurrencia, imagenes, segundos`), tres más:
@@ -398,13 +454,36 @@ imagen: con 4 motores a la vez, cada uno tiene menos caché L3 y menos ancho
 de banda de memoria. El reparto no crea capacidad nueva. Lo que se gana es
 usar núcleos que con una réplica de 2 hilos estaban ociosos.
 
+En GKE, aumentar de una a tres réplicas no mejoró el throughput en las
+corridas observadas: pasó de 23,81 a 23,31 imágenes/s (−2,1 %, factor 0,979).
+La mediana del tiempo del motor pasó de 38 a 32 ms. El reparto fue de 64
+imágenes a la única réplica y de 18, 18 y 28 a las tres réplicas. La diferencia
+es pequeña y se obtuvo una sola medición por configuración, de modo que no
+permite atribuir una causa única ni concluir que más réplicas siempre reduzcan
+el rendimiento. La red, la concurrencia del despachador y la E/S son posibles
+factores, no cuellos de botella demostrados. El entorno local tiene hardware
+y condiciones distintos, por lo que no es una comparación aislada de CPUs.
+
 ## Gasto del crédito y apagado
 
-> **Pendiente:** gasto tomado del tablero de facturación del proyecto (captura)
-> y evidencia del apagado:
->
-> ```console
-> $ bash deploy/nube/infra.sh borrar <proyecto>
-> ```
->
-> con la salida de `gcloud container clusters list` vacía al final.
+El 13 de diciembre de 2026, a las 20:44 (hora de Colombia), se ejecutó
+`bash deploy/nube/infra.sh borrar infra-filtros-2026`. La consola confirmó la
+eliminación del clúster `filtros` y del repositorio de Artifact Registry.
+Las consultas posteriores de clústeres y máquinas virtuales no listaron
+recursos. La captura recoge la salida real de los comandos.
+
+![Eliminación del clúster y registro, sin máquinas virtuales listadas](img/gke-apagado.png)
+
+A las 20:45 del mismo día la vista general de la cuenta de facturación
+educativa mostraba $0 de gasto registrado en los últimos 30 días. Esta cifra
+es de la cuenta, no de un informe filtrado por proyecto, y no demuestra que
+el costo final del proyecto sea cero: los cargos pueden aparecer con retraso.
+No se obtuvo todavía un importe definitivo del proyecto. Se oculta el ID de
+facturación en la evidencia.
+
+![Vista general de facturación educativa (importe provisional)](img/gcp-gastos.png)
+
+Para evitar despliegues posteriores al apagado, se debe retirar la variable
+`GCP_PROYECTO` del repositorio. La evidencia de apagado no permite confirmar
+por sí sola la eliminación de esta variable ni la ausencia de discos
+persistentes independientes; estos deben comprobarse por separado.
