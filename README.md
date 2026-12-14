@@ -7,10 +7,11 @@ despachador que reparte el lote entre varios trabajadores.
 
 | Nombre completo | Código | Correo institucional |
 |---|---|---|
-| juan manuel mejia hernandez |202459732  |juan.m.mejia@correounivalle.edu.co  |
-|  |  |  |
-|  |  |  |
-|  |  |  |
+| Juan Manuel Mejia Hernandez | 202459732  | juan.m.mejia@correounivalle.edu.co  |
+| Daniel Antonio Hoyos Ruiz       | 2459736  | daniel.antonio.hoyos@correo.univalle.edu.co|
+| Nicolle Lopez Colonia       | 2259630  | nicolle.lopez@correounivalle.edu.co|
+| Juan Fernando Jimenez Garcia        | 2459394 | juan.jimenez.garcia@correounivalle.edu.co |
+
 
 El informe está en [`docs/`](docs/README.md).
 
