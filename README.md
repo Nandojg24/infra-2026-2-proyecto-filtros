@@ -7,7 +7,7 @@ despachador que reparte el lote entre varios trabajadores.
 
 | Nombre completo | Código | Correo institucional |
 |---|---|---|
-|  |  |  |
+| juan manuel mejia hernandez |202459732  |juan.m.mejia@correounivalle.edu.co  |
 |  |  |  |
 |  |  |  |
 |  |  |  |
