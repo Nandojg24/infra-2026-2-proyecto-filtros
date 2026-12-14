@@ -80,6 +80,7 @@ jobs:
         with:
           cluster_name: ${{ env.CLUSTER }}
           location: ${{ env.ZONA }}
+          use_dns_based_endpoint: true
 
       - name: Aplicar los manifiestos y esperar el rollout
         run: |

@@ -54,7 +54,7 @@ crear() {
     gcloud container clusters describe "$CLUSTER" --zone "$ZONA" >/dev/null 2>&1 ||
         gcloud container clusters create "$CLUSTER" --zone "$ZONA" \
             --num-nodes 3 --machine-type e2-standard-4 --disk-size 30 \
-            --release-channel regular --workload-pool "$proyecto.svc.id.goog"
+            --enable-private-nodes --enable-ip-alias --enable-dns-access --release-channel regular --workload-pool "$proyecto.svc.id.goog"
 
     echo "== Cuenta de servicio del despliegue"
     gcloud iam service-accounts describe "$sa" >/dev/null 2>&1 ||
